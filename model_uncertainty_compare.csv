@@ -1,0 +1,6 @@
+Model,n_used,RMSE,PICP,MPIW,PICP_worstregime,Note,seconds
+Quantile Regression XGBoost,500000,3.057234287261963,0.8852379637206631,5.733154296875,0.8705986747335062,"direct interval from q=0.05/0.95, no conformal step",180.2
+LightGBM (+ our conformal procedure),500000,3.000018654989382,0.8980181936450289,,0.8962060778727445,split PICP 0.898 (worst 0.818) vs regime-cond 0.898 (worst 0.896),23.5
+NGBoost (Gaussian),40000,3.1554347336746806,0.9181943936088608,7.1049212364442,0.9117073821072144,"trained on 40000-row subsample; interval from predicted N(mu,sigma), no conformal",104.5
+Quantile Regression Forest,25000,3.18073402085542,0.9106,6.783383453240394,0.9038637055065408,"trained on 25000-row subsample, scored on 20000-row test subsample; direct interval from forest quantiles, no conformal",10.4
+XGBoost + regime-conditioned conformal (ours),500000,3.0,0.899,6.38,0.897,split PICP 0.898 (worst 0.819) vs regime-cond 0.899 (worst 0.897),

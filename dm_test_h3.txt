@@ -1,0 +1,4 @@
+Diebold-Mariano test, model vs persistence baseline, h=3
+mean squared-error loss diff (persistence - model): 3.12717
+DM statistic: 123.002
+p-value (two-sided): 0.00e+00

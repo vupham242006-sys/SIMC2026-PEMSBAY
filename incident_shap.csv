@@ -1,0 +1,13 @@
+feature,mean_abs_shap
+hour (cos),0.7951386
+current speed,0.584824
+sensor mean speed,0.58284754
+hour (sin),0.33217022
+1h mean,0.29499394
+1h std,0.24498388
+speed -5min,0.20915182
+speed -1day,0.14290904
+speed -1h,0.09398621
+speed -15min,0.093422696
+speed -30min,0.080962725
+5min change,0.0666138

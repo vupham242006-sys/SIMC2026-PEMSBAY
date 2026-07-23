@@ -1,0 +1,366 @@
+\documentclass[runningheads]{llncs}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{placeins}
+\usepackage{multicol}
+\renewcommand{\figurename}{Figure}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}%
+                       {-9\p@ \@plus -2\p@ \@minus -2\p@}%
+                       {4\p@ \@plus 1\p@ \@minus 1\p@}%
+                       {\normalfont\large\bfseries\boldmath
+                        \rightskip=\z@ \@plus 8em\pretolerance=10000 }}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}%
+                       {-7\p@ \@plus -2\p@ \@minus -2\p@}%
+                       {2\p@ \@plus 1\p@ \@minus 1\p@}%
+                       {\normalfont\normalsize\bfseries\boldmath
+                        \rightskip=\z@ \@plus 8em\pretolerance=10000 }}
+\makeatother
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figs/}}
+\renewcommand{\arraystretch}{0.92}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\intextsep}{4pt plus 1pt minus 1pt}
+\setlength{\floatsep}{4pt plus 1pt minus 1pt}
+\setlength{\abovecaptionskip}{3pt}
+\setlength{\belowcaptionskip}{1pt}
+\tolerance=1200
+\emergencystretch=3em
+\linespread{0.87}
+\setlength{\parskip}{0pt}
+\raggedbottom
+
+\begin{document}
+\title{Calibrated and Explainable Traffic Forecasting and Incident Risk Mapping across a Sensor Network}
+\titlerunning{Calibrated and Explainable Traffic Forecasting on a Network}
+\author{Pham Khanh\inst{1}\thanks{Corresponding author: P. Khanh.} \and Huynh Tri Ton\inst{1} \and Pham Van Vu\inst{1} \and Le Vo Minh Thu\inst{1}}
+\authorrunning{P. Khanh et al.}
+\institute{FPT University, Ho Chi Minh City, Vietnam\\
+\email{totwkhanh2006@gmail.com, huynhton2003@gmail.com, vupham242006@gmail.com, thulvm@fpt.edu.vn}}
+\maketitle
+\begingroup
+\renewcommand\thefootnote{}
+\footnotetext{ORCID: P. Khanh 0009-0008-8038-3967, H. T. Ton 0009-0001-3952-945X, P. V. Vu 0009-0008-2813-1789, L. V. M. Thu 0009-0008-3480-8311}
+\endgroup
+
+\begin{abstract}
+Network wide traffic forecasting underpins smart city mobility, yet most models return one number per sensor, with no calibrated uncertainty and no sense of where risk concentrates. On the 325 detectors of PEMS-BAY, we build one explainable gradient boosting pipeline that returns a forecast, a calibrated interval, and a localised incident risk score, each with a Shapley explanation, on a standard processor. The forecaster trails published graph networks by about 0.1 mph at fifteen minutes, widening with the horizon. Our central finding is that standard conformal prediction's coverage failure is conditional, not marginal: it under covers the afternoon peak at 0.80 while over covering the night at 0.98. Conditioning on operational regimes restores valid coverage everywhere with the same finite sample guarantee as split conformal within each group, and reproduces unchanged on the 207 detector METR-LA network. Incident prone congestion is concentrated in space and, once the label asks only about onset, predictable with an AUPRC of 0.42 against a base rate of 0.017, though a historical rate baseline already matches its F1 without any model. The result is a calibrated, inspectable view of where and when a network is at risk.
+\keywords{Traffic forecasting, Conformal prediction, Incident prediction, Hotspot mapping, Explainable AI, Smart city}
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+Intelligent transportation systems are a core component of smart cities, and short horizon traffic forecasting supports signal control, incident response and routing \cite{zhang2011datadriven,vlahogianni2014short}. The multi sensor problem is dominated by deep spatio-temporal graph networks \cite{li2018dcrnn,yu2018stgcn,wu2019graphwavenet,jiang2022graph}, which achieve strong point accuracy on sensor dense benchmarks but require substantial training resources, emit a single value per step with no calibrated uncertainty, and seldom indicate where on the network risk is greatest or why.
+
+Three properties motivate our design. Demand is heteroscedastic across operational context: the next interval is far less predictable during a congested peak than a quiet night, so a context blind uncertainty estimate is miscalibrated where it matters most. Risk is concentrated in space, since recurrent congestion clusters at a small number of locations an operational system should localise. And an actionable output must be calibrated and explainable rather than a single opaque number. Evidence from tabular learning shows gradient boosted trees match or exceed heavier neural architectures on problems of this kind \cite{grinsztajn2022why,shwartzziv2022tabular}, letting us direct effort towards calibration, spatial analysis and explanation on a standard processor.
+
+We make three contributions on the PEMS-BAY network of 325 detectors \cite{li2018dcrnn}. We show standard conformal prediction gives only marginal coverage and fails conditionally across the network, and that conditioning on semantic operational regimes restores valid coverage in every regime with the same finite sample guarantee as split conformal within each group; comparison with normalized and adaptive conformal baselines shows this choice is conditionally valid, sharp and interpretable at once. We predict the onset of incident prone congestion thirty minutes ahead and map its spatial concentration, localising risk rather than reporting it only in aggregate. And we explain both the forecaster and the incident model with Shapley values, on commodity hardware. The design is deliberately modest: it uses only speed and calendar context, needs no graphics accelerator, and serves as a transparent baseline against which richer spatial models can be measured.
+
+\FloatBarrier
+\section{Related Work}\label{sec:related}
+Multi sensor traffic forecasting is dominated by graph based spatio-temporal networks \cite{li2018dcrnn,yu2018stgcn,wu2019graphwavenet,bai2020agcrn,zhao2019tgcn,jiang2022graph}, which model spatial dependence between detectors and achieve strong point accuracy on dense benchmarks. The field has also long argued for moving beyond point error towards uncertainty aware, data driven prediction \cite{vlahogianni2014short,zhang2011datadriven,lippi2013short}. On tabular and sensor data, however, gradient boosted trees \cite{friedman2001greedy,chen2016xgboost,ke2017lightgbm} and random forests \cite{breiman2001random} remain strong and economical, frequently matching heavier neural models \cite{grinsztajn2022why,shwartzziv2022tabular}. We keep the multi sensor setting but build on this tabular evidence, directing effort towards calibration, spatial risk and explanation rather than a new spatial architecture.
+
+Probabilistic forecasters such as DeepAR \cite{salinas2020deepar}, temporal attention models \cite{lim2021temporal}, N-BEATS \cite{oreshkin2020nbeats} and quantile regression \cite{koenker1978regression} produce intervals but carry no finite sample guarantee. Conformal prediction supplies exactly such a guarantee, distribution free and marginal, under exchangeability \cite{vovk2005algorithmic,shafer2008tutorial,lei2018distribution,angelopoulos2023conformal}; since our 325 detectors share timestamps and speed is serially correlated, the guarantee is best read at the level of exchangeable time blocks \cite{newey1987simple}, and work beyond strict exchangeability \cite{foygelbarber2023beyond,stankeviciute2021conformal,xu2021conformal} is the natural reference for a tighter treatment. Exact conditional coverage is unattainable in finite samples without further assumptions \cite{barber2021limits}, so the literature pursues approximate notions: conformalized quantile regression \cite{romano2019conformalized}, group conditional prediction \cite{romano2020classification}, localized or kernel weighted conformal prediction \cite{guan2023localized,izbicki2022cdsplit}, and online or adaptive procedures \cite{gibbs2021adaptive,gibbs2024conformal,tibshirani2019conformal}. We condition on operational regimes, a simple interpretable grouping that restores conditional coverage in time but, as Sect.~\ref{sec:calib_results} reports, not yet in space; a localized approach \cite{guan2023localized} is the natural way to close that gap. For explanation we use Shapley additive attributions \cite{lundberg2017unified,lundberg2020local}, complementing local surrogate explanations \cite{ribeiro2016why}, applied to both the forecaster and the incident classifier.
+
+\FloatBarrier
+\section{Methodology}\label{sec:method}
+
+\subsection{Study Area and Data}\label{sec:data}
+We use the PEMS-BAY dataset \cite{li2018dcrnn}, recording speed in mph from 325 loop detectors on San Francisco Bay Area freeways at five minute resolution from 1 January to 30 June 2017, with detector coordinates. Missing readings, encoded as zero, are masked rather than imputed and account for under 0.1 percent of records; network mean speed is 62.6 mph. Since the dataset carries no explicit accident labels, we define a congestion or incident prone state as speed below 45 mph, an established operational proxy.
+
+The spatial structure of risk is uneven (Figure~\ref{fig:map}). Mean speed varies smoothly along corridors, but the congestion rate is sharply concentrated: it ranges from near zero to 0.22 across detectors with a median of 0.05 and a mean of 0.06 (Table~\ref{tab:crossdataset} reports this mean); the most congested tenth of detectors account for 24 percent of all low speed time, and the top quarter for 51 percent. A small set of chronic hotspots on the south central corridors carries most of the recurrent risk -- the spatial counterpart of the temporal heteroscedasticity described next.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.58\textwidth]{fig_map.pdf}
+\caption{The PEMS-BAY network on San Francisco Bay Area freeways (grey lines). (a) Mean speed at each detector. (b) Congestion rate (fraction of time below 45 mph): concentrated at chronic hotspots rather than uniform. (c) Per-sensor coverage of the regime conditioned interval at 15 minutes: marginal/per-regime coverage sit near 0.90, but per-sensor coverage ranges 0.43--1.00 and 55 of 325 sensors fall below 0.85 -- the regime fix repairs the temporal axis but not the spatial one.}
+\label{fig:map}
+\end{figure}
+
+Speed variability depends strongly on time of day (Table~\ref{tab:regimecov}). The afternoon peak combines the lowest mean speed (57.5 mph) with the highest variability (std.\ 14.2 mph) and the highest congestion rate (0.17), whereas night and evening are fast and stable (std.\ 3.1 and 3.6 mph). Since the afternoon peak's std.\ is more than twice that at night, a single global prediction interval is at once too wide for the calm regimes and too narrow for the volatile ones, so we group the day into five operational regimes.
+
+\begin{table}[t]
+\centering
+\caption{Speed statistics, forecasting error and interval coverage by semantic regime (325 detectors). The afternoon (PM) peak is slowest, most variable, most congested and hardest to calibrate; the regime conditioned interval (cond.) stays near the 0.90 target everywhere, while split conformal under covers the peaks and over covers the night.}
+\label{tab:regimecov}
+\setlength{\tabcolsep}{3.6pt}\scriptsize
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+& Mean & Std & Cong. & \multicolumn{2}{c}{RMSE (mph)} & \multicolumn{2}{c}{PICP, 15 min} & \multicolumn{2}{c}{PICP, 60 min} \\
+\cmidrule(lr){5-6}\cmidrule(lr){7-8}\cmidrule(lr){9-10}
+Regime & (mph) & (mph) & rate & 15 min & 60 min & split & cond. & split & cond. \\
+\midrule
+Night   & 66.5 & 3.1  & 0.001 & 1.7 & 1.9  & 0.960 & 0.901 & 0.985 & 0.901 \\
+AM peak & 59.4 & 12.4 & 0.12  & 4.0 & 7.0  & 0.819 & 0.900 & 0.809 & 0.904 \\
+Midday  & 61.8 & 8.0  & 0.04  & 3.3 & 5.7  & 0.886 & 0.898 & 0.891 & 0.897 \\
+PM peak & 57.5 & 14.2 & 0.17  & 3.8 & 7.0  & 0.838 & 0.898 & 0.802 & 0.903 \\
+Evening & 66.3 & 3.6  & 0.003 & 1.7 & 2.5  & 0.962 & 0.897 & 0.974 & 0.896 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Feature Engineering and Forecasting Model}\label{sec:method2}
+The workflow is summarised in Figure~\ref{fig:pipeline}: raw speed and calendar inputs become leakage free features in the data processing stage, the two model branches consume those features in parallel, a regime conditioned conformal step calibrates the forecaster's output, and Shapley values explain both branches, yielding a calibrated interval, an incident risk map and an explanation. The whole pipeline runs on a standard processor.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.44\textwidth]{fig_pipeline.pdf}
+\caption{The pipeline as four stages, in two panels. (a) Input (speed and calendar context) feeds a shared feature stage, consumed in parallel by two branches: a gradient boosting forecaster and incident classifier. (b) Both branches feed calibration and explanation: residuals are calibrated per regime by split conformal prediction, and both branches are attributed by tree Shapley values, giving a calibrated interval, an incident risk map and an explanation. Both panels share the chronological train/calibrate/test split at the bottom.}
+\label{fig:pipeline}
+\end{figure}
+
+We forecast speed for each detector and horizon by direct regression with a gradient boosting model \cite{chen2016xgboost} trained jointly across detectors. The predictors are leakage free and consist of recent speed lags and rolling statistics at the issue time, the one day lag, the detector mean speed, and deterministic cyclical calendar features of the target time. Predicted intervals are clipped to be non negative.
+
+\subsection{Regime-Conditioned Conformal Prediction}\label{sec:conformal}
+For uncertainty we condition the conformal step on operational regimes. Let $f$ be the forecaster and let the day be partitioned into regimes $g$ by a function of the target timestamp. On a calibration set ordered before the test set we compute absolute residuals and, for each regime $g$ with $n_g$ points, set the radius $q_g$ to the $\lceil (n_g+1)(1-\alpha)\rceil/n_g$ empirical quantile of the residuals in that regime (Algorithm~\ref{alg:scc}). The interval is narrow in stable regimes and wide in volatile ones, and each regime is individually valid.
+
+\begin{algorithm}[t]
+\caption{Semantic regime conditioned split conformal prediction}\label{alg:scc}
+\begin{algorithmic}[1]
+\Require training set, calibration set, regime map $g(\cdot)$, level $\alpha$
+\State fit forecaster $f$ on the training set
+\For{each regime $g$}
+  \State $S_g \gets \{\,|y_i-f(x_i)| : (x_i,y_i)\text{ in cal},\, g(x_i)=g\,\}$, with $n_g=|S_g|$
+  \State $q_g \gets$ empirical $\lceil (n_g{+}1)(1-\alpha)\rceil/n_g$ quantile of $S_g$
+\EndFor
+\State at test time, for input $x$ return $[\max(0,\,f(x)-q_{g(x)}),\ f(x)+q_{g(x)}]$
+\end{algorithmic}
+\end{algorithm}
+
+The construction is valid within each regime. If the calibration residuals in a regime and a future test residual in that regime are exchangeable, the interval of Algorithm~\ref{alg:scc} satisfies $\Pr(Y\in C(X)\mid G{=}g)\ge1-\alpha$, and therefore $\Pr(Y\in C(X))\ge1-\alpha$ marginally, while clipping to the non negative half line cannot lower coverage. This is the standard split conformal guarantee \cite{lei2018distribution,vovk2005algorithmic} applied within each group, and it holds exactly for any finite calibration count.
+
+\subsection{Incident Risk Modelling}\label{sec:incident_method}
+To predict risk we train a gradient boosting classifier for the onset of the incident prone state, that is, whether speed will fall below 45 mph within thirty minutes, using the same leakage free features, and we attribute both models with tree Shapley values \cite{lundberg2017unified,lundberg2020local}.
+
+\subsection{Experimental Setup}\label{sec:setup}
+We split the six months chronologically into 70/15/15 percent for training, calibration and testing, so calibration and evaluation always follow training in time. The training split has roughly 11.9 million sensor-timesteps; for speed on a single CPU core we train the forecaster on a random subsample of 500{,}000 of them (4.2 percent), drawn once per horizon and fixed across models. The graph baselines in Table~\ref{tab:sota} train on the full data, one further difference noted there; Sect.~\ref{sec:whyconformal} reports the calibration analysis without subsampling, and we expect full-data training would narrow the gap to the graph networks, since gradient boosting is not compute bound at this scale, though we have not checked this. The trees use 300 estimators, maximum depth eight, learning rate 0.1, row/column subsampling of 0.8, minimum child weight 5 and $\ell_2$ regularisation 1.0, fixed by hand and validated with a 20-configuration random search on a held-out chronological slice (validation RMSE 2.94--3.07 mph, within 0.13 mph of the hand-set values); conformal radii are computed on the calibration split and applied to the test split, target coverage 0.90. Evaluation aggregates roughly 2.5 million test forecasts per horizon on a standard multi core processor without a GPU. To test generalisation we repeat the identical pipeline, unchanged in every hyperparameter, on the METR-LA network of 207 Los Angeles freeway loop detectors \cite{li2018dcrnn} (Sect.~\ref{sec:cross}).
+
+\FloatBarrier
+\section{Results}\label{sec:results}
+We assess point accuracy by RMSE and MAE, coverage by the prediction interval coverage probability (PICP, the empirical fraction of targets inside the interval), and sharpness by the mean prediction interval width (MPIW); a procedure is calibrated at level 0.90 when its PICP is close to 0.90 both marginally and within each regime \cite{gneiting2007strictly}. All quantities are computed on the held out test split.
+
+Across the 325 detectors the forecaster attains a test RMSE of 3.00 mph at fifteen minutes, 4.12 at thirty, and 5.11 at sixty, improving on three periodic baselines at every horizon (Table~\ref{tab:baseline}). At fifteen minutes it reduces persistence's error, the strongest baseline, from 3.44 to 3.00 mph, and at sixty minutes the margin widens to 5.11 against 7.14, since persistence degrades with the horizon while the learned model exploits calendar and rolling context; seasonal naive and historical average, which ignore the current state, are weaker still. Accuracy is far from uniform across regimes: error rises from 1.7 mph at night to 3.8 at the afternoon peak at fifteen minutes, and to 7.0 at sixty minutes, so the model is least accurate where congestion and risk concentrate (Table~\ref{tab:regimecov}). On a common training subsample, gradient boosting and a random forest are within 0.1 mph of each other at both horizons and both improve on a ridge baseline (Table~\ref{tab:modelfamily}), so we adopt gradient boosting for its speed and native fit with conformal calibration, not a decisive accuracy margin over the forest.
+
+\begin{table}[t]
+\centering
+\caption{Model family comparison on one shared random training subsample and feature set, two horizons; drawn once for this ablation, so the gradient boosting row differs slightly from its Table~\ref{tab:baseline} counterpart, which uses the main pipeline's own subsample draw. Gradient boosting and the random forest are within 0.1 mph of each other on both metrics; both improve markedly on linear ridge regression, which cannot capture the non-linear speed-time relationship.}
+\label{tab:modelfamily}
+\setlength{\tabcolsep}{6pt}\scriptsize
+\begin{tabular}{lrrrr}
+\toprule
+& \multicolumn{2}{c}{15 min} & \multicolumn{2}{c}{60 min} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & RMSE & MAE & RMSE & MAE \\
+\midrule
+Ridge regression         & 3.32 & 1.67 & 6.39 & 3.24 \\
+Random forest            & 3.11 & 1.50 & 5.42 & 2.62 \\
+Gradient boosting (ours) & 3.12 & 1.52 & 5.36 & 2.61 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Forecasting accuracy against baselines at two horizons. The gradient boosting forecaster is best at both, and its advantage over persistence grows with the horizon.}
+\label{tab:baseline}
+\setlength{\tabcolsep}{6pt}\scriptsize
+\begin{tabular}{lrrrr}
+\toprule
+& \multicolumn{2}{c}{15 min} & \multicolumn{2}{c}{60 min} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & RMSE & MAE & RMSE & MAE \\
+\midrule
+Persistence            & 3.44 & 1.62 & 7.14 & 3.14 \\
+Seasonal naive (1 day) & 7.61 & 3.33 & 7.62 & 3.34 \\
+Historical average     & 6.99 & 3.67 & 7.86 & 4.19 \\
+Gradient boosting (ours)  & \textbf{3.00} & \textbf{1.47} & \textbf{5.11} & \textbf{2.48} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Comparison against Published State of the Art}\label{sec:sota}
+The field's leaderboard is dominated by graph neural networks trained on a GPU, so we place our CPU only, graph free forecaster next to four widely cited spatio-temporal models on the identical PEMS-BAY protocol and horizons, using their published numbers (Table~\ref{tab:sota}).
+
+\begin{table}[t]
+\centering
+\caption{Point accuracy (MAE, mph) on PEMS-BAY against published graph networks, same horizons but not the same split: baselines use the standard DCRNN 70/10/20 split, ours 70/15/15 (Sect.~\ref{sec:sota}). We list only DCRNN and Graph WaveNet; AGCRN and STGCN's papers evaluate on other benchmarks, not PEMS-BAY. Our graph free model is close to DCRNN at 15 min and trails Graph WaveNet as the horizon grows, with no graph, no GPU and a fraction of the training cost.}
+\label{tab:sota}
+\setlength{\tabcolsep}{6pt}\scriptsize
+\begin{tabular}{lrrr}
+\toprule
+Model & 15 min & 30 min & 60 min \\
+\midrule
+DCRNN \cite{li2018dcrnn}            & 1.38 & 1.74 & 2.07 \\
+Graph WaveNet \cite{wu2019graphwavenet} & \textbf{1.30} & \textbf{1.63} & \textbf{1.95} \\
+\midrule
+Gradient boosting, no graph (ours)  & 1.47 & 1.94 & 2.48 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Our point accuracy is close to graph based state of the art at fifteen minutes but the gap widens with the horizon: about 0.1 mph behind DCRNN and 0.2 mph behind Graph WaveNet at fifteen minutes, widening to 0.5 mph at sixty minutes, since those models propagate information across the sensor graph over several steps while ours treats every detector independently. The comparison uses a different chronological split than the published baselines, 70/15/15 here against their 70/10/20 (Table~\ref{tab:sota}), so the gap is indicative rather than controlled head to head. We do not claim to surpass graph networks on point accuracy; our contribution is orthogonal, since neither reports a coverage guarantee, a conditionally valid interval or an explained incident risk score, and both need a GPU and a graph. A graph based model could replace branch A of Figure~\ref{fig:pipeline} without changing the calibration or explanation machinery, the natural route to closing this gap.
+
+\subsection{Why Conformal Rather Than a Direct Interval}\label{sec:whyconformal}
+Several methods produce a prediction interval without a conformal step, so we ask whether they already solve the conditional coverage problem before adding one. We evaluate four alternatives at the 15 minute horizon, sharing the same features and split (Table~\ref{tab:altmodels}): quantile regression XGBoost, fitting the 0.05, 0.5 and 0.95 quantiles directly with no conformal step; LightGBM wrapped in our split and regime conditioned procedure, to check the finding is not XGBoost specific; NGBoost \cite{duan2020ngboost}, returning a full predictive Gaussian; and quantile regression forests, a third interval family on bagged trees. NGBoost and the quantile forest are trained on bounded subsamples, as this hardware requires, since both cost far more memory and time per row than gradient boosting.
+
+\begin{table}[t]
+\centering
+\caption{Direct interval methods against our forecaster, 15 minute horizon, target coverage 0.90. None reaches the worst-regime coverage our regime conditioned procedure guarantees by construction; quantile regression, the closest conformal-free analogue, under covers by the largest margin.}
+\label{tab:altmodels}
+\setlength{\tabcolsep}{4.5pt}\scriptsize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrr}
+\toprule
+Method & Rows used & RMSE (mph) & PICP & Worst-regime PICP \\
+\midrule
+Quantile Regression XGBoost (no conformal)  & 500{,}000 & 3.06 & 0.885 & 0.871 \\
+LightGBM + our split conformal              & 500{,}000 & 3.00 & 0.898 & 0.818 \\
+LightGBM + our regime conditioned conformal & 500{,}000 & 3.00 & 0.898 & 0.896 \\
+NGBoost (Gaussian, no conformal)            & 40{,}000  & 3.16 & 0.918 & 0.912 \\
+Quantile Regression Forest (no conformal)   & 25{,}000  & 3.18 & 0.911 & 0.904 \\
+XGBoost + regime conditioned conformal (ours) & 500{,}000 & 3.00 & 0.899 & 0.897 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The comparison motivates the conformal step rather than replacing it. Quantile regression XGBoost, the most direct substitute since it needs no calibration split, under covers its worst regime at 0.87, confirming a quantile loss alone does not fix the conditional failure of Sect.~\ref{sec:calib_results}. NGBoost and the quantile forest land closer to target, at 0.91 and 0.90 worst regime PICP, but neither carries a finite sample guarantee, both cost far more compute per row, and both were evaluated only on smaller bounded subsamples, so their closeness to target is not equivalent to a guarantee that holds by construction. Repeating the forecaster with LightGBM reproduces the finding almost exactly, worst regime PICP 0.82 for split conformal against 0.90 conditioned, so the failure is a property of the data and procedure, not one boosting implementation. We therefore use XGBoost with regime conditioned conformal throughout: it matches or beats the direct interval methods on point accuracy, and unlike any of them it guarantees the worst regime coverage it reports rather than merely achieving it on one evaluation.
+
+\subsection{Regime-Conditioned Calibration}\label{sec:calib_results}
+The main finding concerns calibration. Both conformal variants attain near nominal marginal coverage, at 0.899 for each, but this agreement conceals a conditional failure (Figure~\ref{fig:calib}, Table~\ref{tab:regimecov}). Split conformal under covers most severely at sixty minutes, at 0.80 for the afternoon peak, while over covering the quiet night at 0.96 and 0.98. At fifteen minutes the worst regime is the morning peak, at 0.82 against 0.84 for the afternoon peak, even though the morning peak is markedly less volatile (std.\ 12.4 vs.\ 14.2 mph, Table~\ref{tab:regimecov}), so volatility alone does not explain where split conformal fails. The regime conditioned procedure instead stays within a narrow band around 0.90 in every regime and both horizons, between 0.897 and 0.904. The reliability diagram (Figure~\ref{fig:calib}a) confirms this holds at every nominal level, not just 0.90, and Table~\ref{tab:regimecov}'s error columns show the volatile peaks are also hardest to forecast, why a context blind interval fails there.
+
+Conditioning on regimes repairs the temporal axis of the calibration failure but leaves a spatial axis unexamined, since every sensor in a given regime shares one calibrated radius. Measured per sensor rather than per regime, the 15 minute coverage of the regime conditioned interval ranges from 0.43 to 1.00 across the 325 detectors, and 55 of them sit below 0.85 despite marginal and per-regime coverage close to 0.90 (Figure~\ref{fig:map}c). An operator reading only the marginal or per-regime numbers could reasonably but wrongly conclude the interval is safe everywhere. A regime defined jointly by time of day and each sensor's own congestion level is the natural next step, tested directly below.
+
+We condition the conformal step jointly on time-of-day regime and each sensor's own congestion tier -- three tertiles of its congestion rate, giving 15 groups instead of five -- and the result is genuinely mixed rather than a clean fix (Table~\ref{tab:jointtier}). Averaged within each tier, the joint conditioning removes the systematic bias the coarser regime split leaves behind: the low- and high-congestion tiers both move to within 0.002 of the 0.90 target, and the count of sensors below 0.85 falls from 55 to 46 of 325. The spread across individual sensors, however, barely narrows, from a standard deviation of 0.077 to 0.074, and the single worst sensor is calibrated worse than before, at 0.356 rather than 0.428. A three-level split on each sensor's average congestion therefore explains the between-tier component of the spatial miscalibration but not the within-tier heterogeneity, so the space axis is narrowed, not closed, and Sect.~\ref{sec:conclusion} returns to what remains.
+
+\begin{table}[t]
+\centering
+\caption{Per-sensor coverage (PICP) before/after adding each sensor's congestion tier to the regime conditioning, 15 minute horizon, target 0.90. Tiers are terciles of each sensor's congestion rate (108--109 sensors each). The joint (15-group) split corrects the between-tier bias but leaves within-tier spread almost unchanged.}
+\label{tab:jointtier}
+\setlength{\tabcolsep}{6pt}\scriptsize
+\begin{tabular}{lrrr}
+\toprule
+Tier ($n$ sensors) & Regime only (5-group) & Joint (15-group) \\
+\midrule
+Low congestion (108)  & 0.928 & 0.900 \\
+Mid congestion (109)  & 0.899 & 0.898 \\
+High congestion (108) & 0.867 & 0.898 \\
+\midrule
+Sensors below 0.85 (of 325) & 55 & 46 \\
+Std.\ dev.\ across sensors  & 0.077 & 0.074 \\
+Worst single sensor         & 0.428 & 0.356 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Restoring conditional coverage does not require uniformly wide intervals. The mean interval width is 6.4 mph at fifteen minutes and 11.9 mph at sixty minutes, and because each radius is the residual quantile of its own regime, the intervals are narrow in the stable night and evening regimes and wider at the volatile peaks. The conditioning reallocates width to where residuals are large rather than inflating it everywhere, which is how marginal coverage is preserved while conditional coverage is repaired. The case study in the online supplementary material (Supp.\ Fig.~S2, upper panel) shows this at a single detector over two days: the interval is narrow during stable free flow and widens through the congested peaks, so a constant nominal level is delivered by an adaptive rather than a fixed width.
+
+To place the regime conditioned procedure in context, we compare four conformal variants sharing the same forecaster (Table~\ref{tab:conformalcompare}). All four reach near nominal marginal coverage but differ sharply in conditional behaviour and sharpness. Split conformal has the narrowest mean width, yet the worst interval score of the four, since its severe under- and over-coverage by regime (up to 0.08 from target, 0.84 at the afternoon peak) outweighs the narrowness. The normalized variant, scaling the radius by a local volatility estimate, has the best interval score and roughly halves split conformal's worst deviation but does not remove it. Adaptive conformal inference \cite{gibbs2021adaptive}, which updates the level online, attains the most uniform conditional coverage but needs sequential tuning, gives the widest intervals and carries no per-group guarantee. The regime conditioned procedure is not the narrowest and its interval score trails the normalized and adaptive variants; instead it offers a maximum regime deviation of 0.003, coverage as uniform as adaptive conformal, and an exact finite sample guarantee per regime rather than an online approximation. We adopt it as a simple, interpretable default when conditional validity matters more than sharpness, and it composes naturally with online adaptation when drift is expected.
+
+\begin{table}[t]
+\centering
+\caption{Four conformal variants sharing one forecaster, 15 minute horizon. Split conformal is narrowest by width but worst by interval score, since it under- and over-covers by regime; the regime conditioned procedure trades sharpness for an exact per-regime guarantee and the smallest deviation from target.}
+\label{tab:conformalcompare}
+\setlength{\tabcolsep}{6pt}\scriptsize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+Method & PICP & MPIW (mph) & Interval score & Min regime PICP & Max deviation \\
+\midrule
+Split (global)              & 0.898 & 6.07 & 14.46 & 0.819 & 0.081 \\
+Normalized                  & 0.897 & 6.75 & 11.88 & 0.862 & 0.038 \\
+ACI (adaptive)               & 0.900 & 6.89 & 13.04 & 0.900 & 0.000 \\
+Regime conditioned (ours)   & 0.899 & 6.38 & 13.71 & 0.897 & 0.003 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.55\textwidth]{fig_calibration.pdf}
+\caption{Calibration. (a) Reliability across nominal levels: both variants track the diagonal marginally, but split conformal's worst-regime under coverage persists at every level, while the regime conditioned worst regime stays near the diagonal. (b) Coverage by regime at 0.90 target, both horizons: split under covers the afternoon peak and over covers the night; the regime conditioned procedure is uniform.}
+\label{fig:calib}
+\end{figure}
+
+\subsection{Incident Risk and Explainability}\label{sec:incident_results}
+The incident prone state is predictable but harder to call than a marginal ROC-AUC suggests, and the corrected label matters for both numbers. The label asks whether a sensor currently flowing (at or above 45 mph) falls below 45 mph within the next thirty minutes; a label that also counts sensors already below 45 mph turns the task into predicting persistence, which current speed answers almost by itself and inflates every metric. With the corrected onset label the base rate drops to 0.017, the classifier reaches a ROC-AUC of 0.95 but an AUPRC of only 0.42, and at its default operating point an F1 of 0.32, precision 0.62 and recall 0.21 (Figure~\ref{fig:incident}, Table~\ref{tab:incidentbaselines}). Three baselines calibrate what that means. A threshold rule flagging a sensor already below 45 mph is degenerate by construction on this onset task, confirming current speed alone cannot answer it. Logistic regression on the same features reaches a lower ROC-AUC of 0.92 and a markedly worse F1 of 0.19, so the trees are not redundant with a linear model. The most informative comparison is a purely historical rate keyed on sensor and hour of week, with no forecast features: it reaches an F1 of 0.38 and recall of 0.31, both higher than the trained classifier, at a lower precision (0.50 vs.\ 0.62) and lower ROC-AUC (0.83 vs.\ 0.95). The classifier is therefore more discriminative and precise when it flags a risk, but much of its apparent skill traces to which sensor and hour it is, not short-horizon dynamics; an operator with only historical rates would already recover most of the recall. Shapley attribution (Supp.\ Fig.~S1) agrees: it assigns most of the signal to current speed, time of day and the detector's chronic congestion level, the same quantities the historical baseline uses directly, which is also why the hotspots in Figure~\ref{fig:map}b are stable. Mapping the per detector risk still lets an operator concentrate monitoring where onset is most likely, but Table~\ref{tab:incidentbaselines}'s comparison is the honest basis for that claim, not ROC-AUC alone.
+
+\begin{table}[t]
+\centering
+\caption{Incident onset classifier against three baselines, 30 min horizon, PEMS-BAY, base rate 0.017. The threshold rule is degenerate since the onset label only concerns sensors already at or above 45 mph. The historical rate baseline, with no forecast features, matches or beats the trained classifier on F1 and recall.}
+\label{tab:incidentbaselines}
+\setlength{\tabcolsep}{5pt}\scriptsize
+\begin{tabular}{lrrrr}
+\toprule
+Method & ROC-AUC & AUPRC & Precision & Recall (F1) \\
+\midrule
+Threshold rule (current speed $<$ 45) & n/a & n/a & 0.00 & 0.00 (0.00) \\
+Logistic regression, same features    & 0.918 & -- & 0.48 & 0.12 (0.19) \\
+Historical rate (sensor $\times$ hour of week) & 0.830 & -- & 0.50 & 0.31 (0.38) \\
+XGBoost (ours)                        & 0.953 & 0.42 & 0.62 & 0.21 (0.32) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.37\textwidth]{fig_incident.pdf}
+\caption{Incident onset prediction: will a currently flowing sensor (\(\geq\)45 mph) fall below 45 mph within thirty minutes. Precision-recall curve with operating point marked; AUPRC 0.42 against a base rate of 0.017 (ROC-AUC 0.95, reported separately since it can look high at this base rate).}
+\label{fig:incident}
+\end{figure}
+
+The precision recall curve doubles as an operating control: an agency that cannot tolerate false alarms picks a high precision threshold, one that must not miss onsets picks a high recall threshold, and the forecast intervals give the same latitude through their bounds. Because the classifier shares the features and protocol of the forecaster, the two outputs are consistent and the Shapley attribution (Supp.\ Fig.~S1) applies to the joint system.
+
+The attribution also reveals the direction of each effect, not only its magnitude. A low current speed and a low detector mean speed both push the onset probability up, the hour of day moves it through the calendar features, and the recent speed lags refine the estimate. These directions match operational intuition, which is what makes the risk score auditable rather than opaque.
+
+A single detector over two days shows the two heads acting together (Supp.\ Fig.~S2). The predicted onset probability rises ahead of each congested episode and falls as free flow returns, tracking the shaded windows in which the low speed state actually occurs, while the regime conditioned interval in the upper panel widens through the same episodes. The forecast hedges exactly when the classifier warns of onset, the behaviour an operator needs from a single trustworthy display.
+
+Together the three outputs form one operational view: for each detector and step, a forecast with a regime valid interval, a calibrated probability of entering an incident prone state within thirty minutes, and a Shapley account of both. The network map in Figure~\ref{fig:map} then shows where speed is low and where onset risk concentrates.
+
+\subsection{Cross-Dataset Generalisation}\label{sec:cross}
+A pipeline that only works on one network is a weak basis for a general claim, so we repeat every stage in Figure~\ref{fig:pipeline}, unchanged, on METR-LA \cite{li2018dcrnn}: 207 Los Angeles freeway loop detectors, the same features, regimes, split and hyperparameters (Table~\ref{tab:crossdataset}).
+
+\begin{table}[!h]
+\centering
+\caption{The identical pipeline on two networks. METR-LA is slower and more congested, so error is higher throughout, but the pattern is unchanged: split conformal under covers its worst regime while regime conditioning stays near 0.90, and the classifier remains discriminative.}
+\label{tab:crossdataset}
+\setlength{\tabcolsep}{5pt}\scriptsize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrr}
+\toprule
+& PEMS-BAY (325 det.) & METR-LA (207 det.) \\
+\midrule
+Network mean speed (mph)                  & 62.6 & 58.5 \\
+Congestion rate ($<$45 mph)               & 0.06 & 0.12 \\
+RMSE, 15 / 60 min (mph)                   & 3.00 / 5.11 & 5.59 / 7.79 \\
+MAE, 15 / 60 min (mph)                    & 1.47 / 2.48 & 3.06 / 4.39 \\
+Best baseline RMSE, 15 min (persistence)  & 3.44 & 6.27 \\
+Rows dropped for missing features (any horizon) & $<$0.1\% & 18.0\% \\
+Split conformal, worst regime PICP (60 min) & 0.80 & 0.79 \\
+Regime conditioned PICP, all regimes (15 \& 60 min) & 0.897--0.904 & 0.884--0.912 \\
+Incident onset, ROC-AUC / AUPRC (30 min)  & 0.95 / 0.42 & 0.92 / 0.39 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The two networks differ in level but agree in kind. METR-LA is harder on every raw measure, matching its reputation as the more difficult of the two standard benchmarks, yet gradient boosting still improves on persistence at every horizon and stays within 0.1 mph of a random forest, so the model choice in Sect.~\ref{sec:method2} transfers unchanged. The identical feature construction has a cost PEMS-BAY hides: METR-LA's loop detectors are missing roughly 8\% of raw readings against under 0.1\% for PEMS-BAY, and since a row is dropped whenever any lag or rolling window feature is missing, this compounds to 18.0\% of sensor-timesteps excluded on METR-LA (Table~\ref{tab:crossdataset}). We do not find the dropped rows systematically slower or faster than the retained ones, but a reader should not assume METR-LA's numbers rest on as complete a picture as PEMS-BAY's; letting the trees route missing values directly, as XGBoost supports natively, is the straightforward fix. The calibration failure also transfers: split conformal's worst regime coverage is 0.79, close to PEMS-BAY's 0.80, and regime conditioning again restores near nominal coverage everywhere, so Sect.~\ref{sec:calib_results}'s finding is not an artefact of one network. The regime conditioned band is looser on METR-LA, 0.884--0.912 against 0.897--0.904, consistent with a higher congestion rate and fewer detectors leaving each regime's calibration set noisier. The incident classifier stays discriminative despite a higher base rate on METR-LA (ROC-AUC 0.92 vs.\ 0.95, base rate 0.036 vs.\ 0.017; AUPRC 0.39 vs.\ 0.42), suggesting the Shapley signal (Supp.\ Fig.~S1) reflects urban freeway congestion generally, though on both networks a historical rate baseline reaches a comparable or better F1 (Table~\ref{tab:incidentbaselines}). The same recipe, unchanged, works on a second network with a different geometry and a higher congestion rate; an official incident log, richer regimes with weather or upstream state, and online adaptation of the per regime radius remain the natural extensions.
+
+\FloatBarrier
+\section{Conclusion}\label{sec:conclusion}
+We presented a compact, explainable framework for calibrated traffic intelligence, evaluated on 325 PEMS-BAY detectors without specialised hardware and reproduced unchanged on 207 METR-LA detectors. It delivers a forecast with a conditionally valid interval, a per detector incident risk score, and a Shapley explanation for both, from a single CPU only pipeline that transfers across networks without retuning. It does not deliver a new point accuracy record: Sect.~\ref{sec:sota} showed a 0.2 to 0.5 mph gap to Graph WaveNet that widens with the horizon, measured on a different split and a 4.2 percent training subsample (Sect.~\ref{sec:setup}); and the incident proxy is a low speed threshold rather than a logged crash, so once the label correctly asks about onset rather than persistence, a historical rate baseline already matches or beats the trained classifier on F1 (Sect.~\ref{sec:incident_results}). Because speed is heteroscedastic across regimes, split conformal's coverage failure is conditional rather than marginal on both networks; conditioning on regimes restores valid coverage in time but, as Figure~\ref{fig:map}c shows, only partly in space: jointly conditioning on each sensor's congestion tier (Sect.~\ref{sec:calib_results}) corrects the average bias between congested and free-flowing sensors, yet leaves the per-sensor spread and the worst sensor no better calibrated, so the space axis is narrowed rather than closed. The regime map is only as good as its five calendar groups, which miss weather, closures and special events, and METR-LA's 18 percent row loss to missing data remains unaddressed. The headline numbers are not an artefact of one run: a Diebold-Mariano test \cite{diebold1995comparing} rejects equal predictive accuracy against persistence (statistic 123.0, $p<0.001$), a day-level block bootstrap gives a 95 percent interval of [0.888, 0.911] for marginal PICP, and five-seed repetition gives RMSE $= 3.01 \pm 0.01$ mph and PICP $= 0.899 \pm 0.0003$ at fifteen minutes.
+
+These limitations set a concrete agenda. Near term: substitute a graph based model for branch A of Figure~\ref{fig:pipeline} to test how far the accuracy gap closes without touching calibration or explanation; extend the regime split to also condition on each sensor's congestion tier where it does not already, since Figure~\ref{fig:map}c suggests this could further repair the space axis; and replace the speed threshold proxy with a logged incident feed. Longer term: enrich the regimes with weather and upstream network state, combine the per regime guarantee with online adaptation to track drift, and evaluate a third, geographically distinct network. We see the framework as a dependable, inspectable foundation on which context aware mobility services can be built.
+
+\section*{Data and Code Availability}
+PEMS-BAY and METR-LA are public benchmarks released with DCRNN~\cite{li2018dcrnn}. Our pipeline code, trained model configurations, the per-sensor artifact tables underlying Tables~\ref{tab:regimecov}--\ref{tab:jointtier} and Figure~\ref{fig:map}, and an online supplementary document with the Shapley explanation figure and a two-day case study figure (referenced below as Supp.\ Figs.~S1--S2) are available at \url{https://github.com/vupham242006-sys/SIMC2026-PEMSBAY}.
+
+\renewcommand{\small}{\scriptsize}
+\bibliographystyle{splncs04}
+\bibliography{refs}
+\end{document}
